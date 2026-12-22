@@ -1,0 +1,399 @@
+@page "/"
+@inject SalesOrderApiClient Api
+@inject IJSRuntime JavaScript
+
+<PageTitle>Sales orders · Northstar</PageTitle>
+
+<section class="page-heading">
+    <div>
+        <span class="eyebrow">SALES OPERATIONS / OVERVIEW</span>
+        <h1>Sales orders<span class="heading-period">.</span></h1>
+        <p class="page-subtitle">Track customer orders and keep every detail in one place.</p>
+    </div>
+    <button class="button button-primary" @onclick="OpenCreateForm" disabled="@_isSaving">
+        <span class="button-icon">+</span>
+        New order
+    </button>
+</section>
+
+<section class="stats-grid" aria-label="Sales order summary">
+    <article class="stat-card">
+        <span class="stat-label">ORDERS FOUND</span>
+        <strong class="stat-value">@_orders.Count.ToString("N0")</strong>
+        <span class="stat-note">Matching current filters</span>
+    </article>
+    <article class="stat-card">
+        <span class="stat-label">CUSTOMER ACCOUNTS</span>
+        <strong class="stat-value">@_customers.Count.ToString("N0")</strong>
+        <span class="stat-note">Available for new orders</span>
+    </article>
+    <article class="stat-card stat-card-accent">
+        <span class="stat-label">DATA SOURCE</span>
+        <strong class="stat-value stat-value-text">SQL Server</strong>
+        <span class="stat-note">Stored-procedure driven</span>
+    </article>
+</section>
+
+<section class="workspace-card">
+    <div class="workspace-header">
+        <div>
+            <span class="eyebrow">ORDER REGISTER</span>
+            <h2>All orders</h2>
+        </div>
+        <span class="result-count">@_orders.Count record@(_orders.Count == 1 ? string.Empty : "s")</span>
+    </div>
+
+    <div class="filter-bar">
+        <label class="search-field">
+            <span class="field-icon" aria-hidden="true">⌕</span>
+            <input aria-label="Search orders" placeholder="Search order or customer" @bind="_search" @bind:event="oninput" @onkeydown="HandleSearchKeyDown" />
+        </label>
+        <label class="date-filter">
+            <span class="filter-label">ORDER DATE</span>
+            <input aria-label="Filter by order date" type="date" @bind="_filterDateText" />
+        </label>
+        <button class="button button-secondary" @onclick="LoadOrdersAsync" disabled="@_isLoading">Filter</button>
+        <button class="button button-quiet" @onclick="ClearFiltersAsync" disabled="@_isLoading">Clear</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <div class="alert alert-error" role="alert">
+            <span class="alert-symbol">!</span>
+            <span>@_errorMessage</span>
+            <button class="alert-close" aria-label="Dismiss error" @onclick="() => _errorMessage = null">×</button>
+        </div>
+    }
+    @if (!string.IsNullOrWhiteSpace(_successMessage))
+    {
+        <div class="alert alert-success" role="status">
+            <span class="alert-symbol">✓</span>
+            <span>@_successMessage</span>
+            <button class="alert-close" aria-label="Dismiss message" @onclick="() => _successMessage = null">×</button>
+        </div>
+    }
+
+    @if (_isLoading)
+    {
+        <div class="loading-state">
+            <span class="loading-spinner"></span>
+            <span>Loading sales orders…</span>
+        </div>
+    }
+    else if (_orders.Count == 0)
+    {
+        <div class="empty-state">
+            <span class="empty-icon">⌁</span>
+            <h3>No orders found</h3>
+            <p>Try changing your search filters or create the first order.</p>
+            <button class="button button-primary" @onclick="OpenCreateForm">Create an order</button>
+        </div>
+    }
+    else
+    {
+        <div class="table-scroll">
+            <table class="orders-table">
+                <thead>
+                    <tr>
+                        <th>ORDER</th>
+                        <th>CUSTOMER</th>
+                        <th>ORDER DATE</th>
+                        <th class="actions-heading">ACTIONS</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var order in _orders)
+                    {
+                        <tr @key="order.Id">
+                            <td>
+                                <div class="order-cell">
+                                    <span class="order-avatar">@GetOrderInitials(order.OrderNo)</span>
+                                    <span>
+                                        <strong>@order.OrderNo</strong>
+                                        <small>SO-@order.Id.ToString("D5")</small>
+                                    </span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="customer-cell">
+                                    <strong>@order.CustomerName</strong>
+                                    <small>Customer #@order.CustomerId</small>
+                                </div>
+                            </td>
+                            <td><span class="date-cell">@order.OrderDate.ToString("dd MMM yyyy")</span></td>
+                            <td>
+                                <div class="row-actions">
+                                    <button class="icon-button" title="Edit @order.OrderNo" aria-label="Edit @order.OrderNo" @onclick="() => OpenEditForm(order)">Edit</button>
+                                    <button class="icon-button icon-button-danger" title="Delete @order.OrderNo" aria-label="Delete @order.OrderNo" @onclick="() => DeleteOrderAsync(order)">Delete</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@if (_isFormOpen)
+{
+    <div class="modal-backdrop" role="presentation" @onclick="CloseForm">
+        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="form-title" @onclick:stopPropagation="true">
+            <div class="modal-heading">
+                <div>
+                    <span class="eyebrow">@(_editingId.HasValue ? "UPDATE RECORD" : "NEW RECORD")</span>
+                    <h2 id="form-title">@(_editingId.HasValue ? "Edit order" : "Create order")</h2>
+                </div>
+                <button class="modal-close" aria-label="Close form" @onclick="CloseForm">×</button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_formErrorMessage))
+            {
+                <div class="alert alert-error modal-alert" role="alert">
+                    <span class="alert-symbol">!</span>
+                    <span>@_formErrorMessage</span>
+                </div>
+            }
+
+            <EditForm Model="_form" OnValidSubmit="SaveOrderAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary class="validation-summary" />
+
+                <div class="form-field">
+                    <label for="order-number">Order number</label>
+                    <InputText id="order-number" @bind-Value="_form.OrderNo" maxlength="20" placeholder="e.g. SO-2026-001" />
+                    <ValidationMessage For="() => _form.OrderNo" />
+                </div>
+                <div class="form-field">
+                    <label for="customer-id">Customer</label>
+                    <InputSelect id="customer-id" @bind-Value="_form.CustomerId">
+                        <option value="0">Select a customer</option>
+                        @foreach (var customer in _customers)
+                        {
+                            <option value="@customer.Id">@customer.Name</option>
+                        }
+                    </InputSelect>
+                    <ValidationMessage For="() => _form.CustomerId" />
+                </div>
+                <div class="form-field">
+                    <label for="order-date">Order date</label>
+                    <InputDate id="order-date" @bind-Value="_form.OrderDate" />
+                    <ValidationMessage For="() => _form.OrderDate" />
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" class="button button-secondary" @onclick="CloseForm" disabled="@_isSaving">Cancel</button>
+                    <button type="submit" class="button button-primary" disabled="@(_isSaving || _customers.Count == 0)">
+                        @if (_isSaving)
+                        {
+                            <span class="button-spinner"></span>
+                            <span>Saving…</span>
+                        }
+                        else
+                        {
+                            <span>@(_editingId.HasValue ? "Save changes" : "Create order")</span>
+                        }
+                    </button>
+                </div>
+            </EditForm>
+        </section>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<SalesOrderDto> _orders = [];
+    private IReadOnlyList<CustomerDto> _customers = [];
+    private string _search = string.Empty;
+    private string _filterDateText = string.Empty;
+    private string? _errorMessage;
+    private string? _successMessage;
+    private string? _formErrorMessage;
+    private bool _isLoading = true;
+    private bool _isSaving;
+    private bool _isFormOpen;
+    private long? _editingId;
+    private OrderFormModel _form = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadInitialDataAsync();
+    }
+
+    private async Task LoadInitialDataAsync()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+        try
+        {
+            _customers = await Api.GetCustomersAsync();
+            await LoadOrdersCoreAsync();
+        }
+        catch (Exception exception)
+        {
+            _errorMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task LoadOrdersAsync()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await LoadOrdersCoreAsync();
+        }
+        catch (Exception exception)
+        {
+            _errorMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task LoadOrdersCoreAsync()
+    {
+        DateOnly? filterDate = DateOnly.TryParse(_filterDateText, out var parsedDate) ? parsedDate : null;
+        _orders = await Api.GetOrdersAsync(_search, filterDate);
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _search = string.Empty;
+        _filterDateText = string.Empty;
+        await LoadOrdersAsync();
+    }
+
+    private async Task HandleSearchKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            await LoadOrdersAsync();
+        }
+    }
+
+    private void OpenCreateForm()
+    {
+        _editingId = null;
+        _form = new OrderFormModel { OrderDate = DateOnly.FromDateTime(DateTime.Today) };
+        _errorMessage = null;
+        _formErrorMessage = null;
+        _isFormOpen = true;
+    }
+
+    private void OpenEditForm(SalesOrderDto order)
+    {
+        _editingId = order.Id;
+        _form = new OrderFormModel
+        {
+            OrderNo = order.OrderNo,
+            OrderDate = order.OrderDate,
+            CustomerId = order.CustomerId
+        };
+        _errorMessage = null;
+        _formErrorMessage = null;
+        _isFormOpen = true;
+    }
+
+    private void CloseForm()
+    {
+        if (!_isSaving)
+        {
+            _isFormOpen = false;
+        }
+    }
+
+    private async Task SaveOrderAsync()
+    {
+        _isSaving = true;
+        _errorMessage = null;
+        _formErrorMessage = null;
+        _successMessage = null;
+        try
+        {
+            var request = new UpsertSalesOrderRequest
+            {
+                OrderNo = _form.OrderNo.Trim(),
+                OrderDate = _form.OrderDate,
+                CustomerId = _form.CustomerId
+            };
+
+            if (_editingId.HasValue)
+            {
+                await Api.UpdateOrderAsync(_editingId.Value, request);
+                _successMessage = "Sales order updated.";
+            }
+            else
+            {
+                await Api.CreateOrderAsync(request);
+                _successMessage = "Sales order created.";
+            }
+
+            _isFormOpen = false;
+            await LoadOrdersCoreAsync();
+        }
+        catch (Exception exception)
+        {
+            if (_isFormOpen)
+            {
+                _formErrorMessage = exception.Message;
+            }
+            else
+            {
+                _errorMessage = exception.Message;
+            }
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private async Task DeleteOrderAsync(SalesOrderDto order)
+    {
+        var confirmed = await JavaScript.InvokeAsync<bool>(
+            "confirm",
+            $"Delete sales order {order.OrderNo}? This action cannot be undone.");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.DeleteOrderAsync(order.Id);
+            _successMessage = $"Sales order {order.OrderNo} deleted.";
+            await LoadOrdersCoreAsync();
+        }
+        catch (Exception exception)
+        {
+            _errorMessage = exception.Message;
+        }
+    }
+
+    private static string GetOrderInitials(string orderNo)
+    {
+        var letters = new string(orderNo.Where(char.IsLetterOrDigit).Take(2).ToArray());
+        return string.IsNullOrWhiteSpace(letters) ? "SO" : letters.ToUpperInvariant();
+    }
+
+    private sealed class OrderFormModel
+    {
+        [Required(ErrorMessage = "Enter an order number.")]
+        [StringLength(20, MinimumLength = 1, ErrorMessage = "Order number must be between 1 and 20 characters.")]
+        public string OrderNo { get; set; } = string.Empty;
+
+        [Range(1, int.MaxValue, ErrorMessage = "Select a customer.")]
+        public int CustomerId { get; set; }
+
+        public DateOnly OrderDate { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+    }
+}

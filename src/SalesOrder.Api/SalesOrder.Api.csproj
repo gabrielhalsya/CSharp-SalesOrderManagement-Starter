@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>SalesOrder.Api</AssemblyName>
+    <RootNamespace>SalesOrder.Api</RootNamespace>
+    <UserSecretsId>sales-order-management-starter-api</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SalesOrder.Contracts\SalesOrder.Contracts.csproj" />
+  </ItemGroup>
+</Project>
